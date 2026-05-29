@@ -104,7 +104,11 @@ install -m 0755 "$SRC_DIR/postStart.sh"    "$FEATURE_DIR/postStart.sh"
 # value wins.
 CONFIG_ENV="${FEATURE_DIR}/config.env"
 {
-    printf 'CLAUDE_TARGET_USER=%q\n'  "${TARGETUSER-}"
+    # Only override CLAUDE_TARGET_USER when our option is set explicitly — an
+    # empty value would clobber a targetUser that the claude-code Feature set
+    # (our config.env is sourced after claude-code's), routing the plugin
+    # install to the wrong, credential-less user.
+    [[ -n "${TARGETUSER-}" ]] && printf 'CLAUDE_TARGET_USER=%q\n' "$TARGETUSER" || true
     printf 'CTXMODE_MARKETPLACE=%q\n' "${MARKETPLACE-mksglu/context-mode}"
 } > "$CONFIG_ENV"
 chmod 0644 "$CONFIG_ENV"

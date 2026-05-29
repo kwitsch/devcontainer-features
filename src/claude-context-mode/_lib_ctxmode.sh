@@ -25,7 +25,7 @@ ctxmode_check_node() {
     local v major minor
     v="$(node --version 2>/dev/null | sed 's/^v//')"
     major="${v%%.*}"
-    minor="${v#*.}"; minor="${minor%%.*}"
+    if [[ "$v" == *.* ]]; then minor="${v#*.}"; minor="${minor%%.*}"; else minor=0; fi
     if [[ -z "$major" || ! "$major" =~ ^[0-9]+$ || ! "$minor" =~ ^[0-9]*$ ]]; then
         warn "could not parse node version '${v}' — context-mode requires >= 22.5"
         return 0
