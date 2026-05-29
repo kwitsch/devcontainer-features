@@ -83,7 +83,7 @@ if [[ "$INSTALL_BUN" == "true" ]]; then
     else
         command -v unzip >/dev/null 2>&1 || apt_soft_install unzip
         log "installing bun (official installer) to /usr/local"
-        if BUN_INSTALL=/usr/local curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash; then
+        if curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash; then
             log "bun installed at /usr/local/bin/bun"
         else
             warn "bun install failed (continuing without it)"

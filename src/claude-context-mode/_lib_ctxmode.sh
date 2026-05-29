@@ -26,7 +26,7 @@ ctxmode_check_node() {
     v="$(node --version 2>/dev/null | sed 's/^v//')"
     major="${v%%.*}"
     minor="${v#*.}"; minor="${minor%%.*}"
-    if [[ -z "$major" || ! "$major" =~ ^[0-9]+$ ]]; then
+    if [[ -z "$major" || ! "$major" =~ ^[0-9]+$ || ! "$minor" =~ ^[0-9]*$ ]]; then
         warn "could not parse node version '${v}' — context-mode requires >= 22.5"
         return 0
     fi
@@ -45,6 +45,9 @@ ctxmode_logged_in() {
 # True (0) if the context-mode plugin already appears in `claude plugin list`.
 ctxmode_already_installed() {
     local bin="$1"
+    # Coarse match: any plugin name containing 'context-mode' counts as installed.
+    # False-positive risk with third-party forks is accepted — it prevents a
+    # double-install of the canonical plugin in the common case.
     run_as_target "$bin" plugin list 2>/dev/null | grep -qi 'context-mode'
 }
 
