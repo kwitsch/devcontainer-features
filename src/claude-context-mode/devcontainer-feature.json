@@ -1,0 +1,57 @@
+{
+    "id": "claude-context-mode",
+    "version": "0.1.0",
+    "name": "Claude context-mode Plugin + Sandbox Runtimes",
+    "description": "Installs the context-mode Claude Code plugin (marketplace + plugin) once Claude Code is logged in, and provisions all language runtimes its sandbox executor supports. Depends on the claude-code Feature (host-credentials bridge) and the official language Features; runs after them. Perl/R/Elixir/Bun are installed directly and can be toggled off; node/python/ruby/go/rust/php/dotnet come via dependsOn and are always present.",
+    "options": {
+        "targetUser": {
+            "type": "string",
+            "default": "",
+            "description": "Container user that owns the plugin install. Empty (default) auto-detects the first non-root login-capable user (lowest UID >= 1000 with a real shell) — same semantics as the claude-code Feature."
+        },
+        "marketplace": {
+            "type": "string",
+            "default": "mksglu/context-mode",
+            "description": "Marketplace reference passed to `claude plugin marketplace add`. Override to pin a fork or mirror. The installed plugin id stays context-mode@context-mode."
+        },
+        "installPerl": {
+            "type": "boolean",
+            "default": true,
+            "description": "Install the Perl runtime (apt) so the context-mode sandbox can run Perl. No-op if perl is already present."
+        },
+        "installR": {
+            "type": "boolean",
+            "default": true,
+            "description": "Install the R runtime (apt r-base) so the context-mode sandbox can run R."
+        },
+        "installElixir": {
+            "type": "boolean",
+            "default": true,
+            "description": "Install the Elixir runtime (apt, pulls Erlang) so the context-mode sandbox can run Elixir. Distro packages may lag the latest Elixir release."
+        },
+        "installBun": {
+            "type": "boolean",
+            "default": true,
+            "description": "Install Bun via its official installer to /usr/local. context-mode auto-detects Bun for faster JS/TS sandbox execution."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ],
+    "dependsOn": {
+        "ghcr.io/kwitsch/devcontainer-features/claude-code:1": {},
+        "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
+        "ghcr.io/devcontainers/features/python:1": {},
+        "ghcr.io/devcontainers/features/ruby:1": {},
+        "ghcr.io/devcontainers/features/go:1": {},
+        "ghcr.io/devcontainers/features/rust:1": {},
+        "ghcr.io/devcontainers/features/php:1": {},
+        "ghcr.io/devcontainers/features/dotnet:1": {}
+    },
+    "postCreateCommand": {
+        "claude-context-mode": "/usr/local/share/claude-context-mode/postCreate.sh"
+    },
+    "postStartCommand": {
+        "claude-context-mode": "/usr/local/share/claude-context-mode/postStart.sh"
+    }
+}
