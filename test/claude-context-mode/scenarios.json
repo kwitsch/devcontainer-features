@@ -9,11 +9,16 @@
             }
         }
     },
-    "no-login-skip": {
+    "plugin-installed": {
         "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
         "remoteUser": "vscode",
         "features": {
-            "claude-context-mode": {}
+            "claude-context-mode": {
+                "installPerl": false,
+                "installR": false,
+                "installElixir": false,
+                "installBun": false
+            }
         }
     }
 }
