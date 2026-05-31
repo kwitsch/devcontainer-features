@@ -1,0 +1,24 @@
+{
+    "lang-toggles-off": {
+        "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+        "remoteUser": "vscode",
+        "features": {
+            "claude-context-mode": {
+                "installR": false,
+                "installElixir": false
+            }
+        }
+    },
+    "plugin-installed": {
+        "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+        "remoteUser": "vscode",
+        "features": {
+            "claude-context-mode": {
+                "installPerl": false,
+                "installR": false,
+                "installElixir": false,
+                "installBun": false
+            }
+        }
+    }
+}

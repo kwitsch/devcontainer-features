@@ -42,17 +42,52 @@ The Feature also declares `anthropic.claude-code` in `customizations.vscode.exte
 
 > **Host requirement:** the Feature reads host OAuth tokens via bind mounts of `$HOME/.claude.json` and `$HOME/.claude/` (the lifecycle scripts only read from them — the Feature manifest cannot declare them `readonly` at the OS level, see [`NOTES.md`](src/claude-code/NOTES.md)). **macOS hosts are not supported** (Claude Code stores tokens in the Keychain, not on disk). On **Windows hosts**, open the project via VS Code's Remote-WSL extension (Claude Code lives inside the WSL distro, not under `%USERPROFILE%`) — see [`NOTES.md`](src/claude-code/NOTES.md#windows-hosts-use-remote-wsl). See [`NOTES.md`](src/claude-code/NOTES.md) for full platform compatibility and edge-case behavior.
 
+### `claude-context-mode`
+
+Installs the [context-mode](https://github.com/mksglu/context-mode) Claude Code plugin once the container is logged in, and provisions all language runtimes its sandbox executor supports. Depends on the `claude-code` Feature (host-credentials bridge) and the official `node`/`python`/`ruby`/`go`/`rust`/`php`/`dotnet` Features (auto-installed via `dependsOn` — always present). Requires Node.js ≥ 22.5, satisfied by the `node:lts` `dependsOn` pin.
+
+```jsonc
+{
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+    "features": {
+        "ghcr.io/kwitsch/devcontainer-features/claude-context-mode:0": {}
+    }
+}
+```
+
+Selected options (full list in [`src/claude-context-mode/devcontainer-feature.json`](src/claude-context-mode/devcontainer-feature.json)):
+
+| Option | Default | Description |
+|---|---|---|
+| `targetUser` | `""` (auto-detect) | Container user that owns the plugin install. Empty = first non-root login-capable user (lowest UID ≥ 1000 with a real shell) — same semantics as the `claude-code` Feature. |
+| `marketplace` | `mksglu/context-mode` | Marketplace reference passed to `claude plugin marketplace add`. Override to pin a fork or mirror. The installed plugin id stays `context-mode@context-mode`. |
+| `installPerl` | `true` | Install the Perl runtime (apt) so the context-mode sandbox can run Perl. No-op if perl is already present. |
+| `installR` | `true` | Install the R runtime (apt `r-base`) so the context-mode sandbox can run R. |
+| `installElixir` | `true` | Install the Elixir runtime (apt, pulls Erlang) so the context-mode sandbox can run Elixir. Distro packages may lag the latest Elixir release. |
+| `installBun` | `true` | Install Bun via its official installer to `/usr/local`. context-mode auto-detects Bun for faster JS/TS sandbox execution. |
+
+The plugin install is gated on the container being logged in: `postCreate` soft-skips if no forwarded OAuth credential is present and `postStart` retries idempotently on every subsequent start. Once installed, open a new `claude` session (or run `/reload-plugins`) to activate context-mode. Verify the installation with `/context-mode:ctx-doctor`.
+
+> **Prerequisite:** the `claude-code` Feature must be included in the same `devcontainer.json`. It is pulled in automatically via `dependsOn`, but OAuth credential forwarding (host bind mounts) only works when `claude-code` is also explicitly listed with its `mounts` in scope — see [`src/claude-code/NOTES.md`](src/claude-code/NOTES.md).
+
 ## Repository structure
 
 ```
 ├── src
-│   └── claude-code
-│       ├── devcontainer-feature.json   # Manifest: options, mounts, lifecycle hooks
-│       ├── install.sh                  # Build-time: cache binary, install tooling
-│       ├── onCreate.sh                 # Per-user `claude install` (prebuild-cacheable)
-│       ├── postCreate.sh               # Forward host credentials + plugin setup
-│       ├── postStart.sh                # Token refresh + trust + optional daemon
-│       ├── _lib.sh                     # Shared helpers (target-user detection, etc.)
+│   ├── claude-code
+│   │   ├── devcontainer-feature.json   # Manifest: options, mounts, lifecycle hooks
+│   │   ├── install.sh                  # Build-time: cache binary, install tooling
+│   │   ├── onCreate.sh                 # Per-user `claude install` (prebuild-cacheable)
+│   │   ├── postCreate.sh               # Forward host credentials + plugin setup
+│   │   ├── postStart.sh                # Token refresh + trust + optional daemon
+│   │   ├── _lib.sh                     # Shared helpers (target-user detection, etc.)
+│   │   └── NOTES.md                    # Merged into the generated README on release
+│   └── claude-context-mode
+│       ├── devcontainer-feature.json   # Manifest: options, dependsOn, lifecycle hooks
+│       ├── install.sh                  # Build-time: Perl/R/Elixir/Bun + stage scripts
+│       ├── postCreate.sh               # Gated one-time plugin install
+│       ├── postStart.sh                # Idempotent retry install on every start
+│       ├── _lib_ctxmode.sh             # Shared install logic (sourced by lifecycle scripts)
 │       └── NOTES.md                    # Merged into the generated README on release
 └── test
     └── claude-code
@@ -81,15 +116,15 @@ The CI matrix in [`.github/workflows/test.yaml`](.github/workflows/test.yaml) ru
 
 Publishing is **manual**: trigger the [`Release dev container features & Generate Documentation`](.github/workflows/release.yaml) workflow (`workflow_dispatch`, `main` only). It does two things:
 
-1. Publishes the Feature to GHCR at `ghcr.io/kwitsch/devcontainer-features/claude-code:<version>` (plus a `:latest` and majors), and a collection-level metadata package at `ghcr.io/kwitsch/devcontainer-features`.
-2. Opens an automated PR with a regenerated `src/claude-code/README.md` (synthesized from the manifest + `NOTES.md`).
+1. Publishes all Features to GHCR (e.g. `ghcr.io/kwitsch/devcontainer-features/claude-code:<version>`, `ghcr.io/kwitsch/devcontainer-features/claude-context-mode:<version>`, plus `:latest` and majors), and a collection-level metadata package at `ghcr.io/kwitsch/devcontainer-features`.
+2. Opens an automated PR with regenerated `src/<feature>/README.md` files (synthesized from each manifest + `NOTES.md`).
 
-Bump `"version"` in `src/claude-code/devcontainer-feature.json` per [semver](https://containers.dev/implementors/features/#versioning) for every release.
+Bump `"version"` in the relevant `src/<feature>/devcontainer-feature.json` per [semver](https://containers.dev/implementors/features/#versioning) for every release.
 
 ### Prerequisites
 
 - **Workflow permissions** — enable *Allow GitHub Actions to create and approve pull requests* in **Settings → Actions → General → Workflow permissions** so the documentation-update PR can be opened.
-- **Package visibility** — GHCR packages publish as `private` by default. To stay on the free tier, flip the Feature's package to `public` after the first release at `https://github.com/users/kwitsch/packages/container/devcontainer-features%2Fclaude-code/settings`.
+- **Package visibility** — GHCR packages publish as `private` by default. To stay on the free tier, flip each Feature's package to `public` after its first release (e.g. `https://github.com/users/kwitsch/packages/container/devcontainer-features%2Fclaude-code/settings`, `https://github.com/users/kwitsch/packages/container/devcontainer-features%2Fclaude-context-mode/settings`).
 
 ## License
 
