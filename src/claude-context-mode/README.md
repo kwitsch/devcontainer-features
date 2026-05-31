@@ -83,4 +83,4 @@ Feature cannot restart Claude Code; open a new `claude` session (or run
 
 ---
 
-_Note: This file was auto-generated from the [devcontainer-feature.json](devcontainer-feature.json).  Add additional notes to a `NOTES.md`._
+_Note: This file was auto-generated from the [devcontainer-feature.json](https://github.com/kwitsch/devcontainer-features/blob/main/src/claude-context-mode/devcontainer-feature.json).  Add additional notes to a `NOTES.md`._
