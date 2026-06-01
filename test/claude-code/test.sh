@@ -70,7 +70,7 @@ check "claude launcher executes via direct path" \
 
 # --- postStart-Resultat: .claude.json + settings.json patches -------------
 # Default-Optionen (v1.3+): channel=latest, remoteControl=true,
-#   defaultMode="" (host wins; stub host has none → key absent),
+#   defaultMode="" (host wins; stub host has "auto" → mirrored into settings.json),
 #   theme=""      (host wins; stub host has none → safety net → "dark").
 check "workspace trust applied to .claude.json" \
     bash -c "jq -e '.projects | to_entries | length > 0' '${TARGET_HOME}/.claude.json'"
@@ -87,22 +87,14 @@ check "remoteDialogSeen = true in .claude.json (default)" \
 check "remoteControlAtStartup = true in settings.json (default)" \
     bash -c "jq -e '.remoteControlAtStartup == true' '${TARGET_HOME}/.claude/settings.json'"
 
-# defaultMode="" → Feature darf permissions.defaultMode nicht setzen.
-# `claude install` koennte settings.json mit eigenen defaults anlegen, deshalb
-# wird auf "key absent or not equal to a Feature-only value" geprueft.
-check "settings.json has no permissions.defaultMode when option is empty (default)" \
-    bash -c "
-        if [ -f '${TARGET_HOME}/.claude/settings.json' ]; then
-            jq -e '(.permissions.defaultMode // null) == null' '${TARGET_HOME}/.claude/settings.json'
-        fi
-    "
+# defaultMode="" → Feature spiegelt den Host-permissions.defaultMode (nur wenn
+# vorhanden). Der CI-Host-Stub setzt "auto", also muss settings.json "auto"
+# tragen und das zugehoerige skipAutoPermissionPrompt-Flag gesetzt sein.
+check "settings.json mirrors host permissions.defaultMode='auto' when option is empty (default)" \
+    bash -c "jq -e '.permissions.defaultMode == \"auto\"' '${TARGET_HOME}/.claude/settings.json'"
 
-check "settings.json has no skipAutoPermissionPrompt when defaultMode is empty (default)" \
-    bash -c "
-        if [ -f '${TARGET_HOME}/.claude/settings.json' ]; then
-            jq -e '(.skipAutoPermissionPrompt // null) != true' '${TARGET_HOME}/.claude/settings.json'
-        fi
-    "
+check "settings.json has skipAutoPermissionPrompt=true (auto mirrored from host)" \
+    bash -c "jq -e '.skipAutoPermissionPrompt == true' '${TARGET_HOME}/.claude/settings.json'"
 
 # --- Wizard-Suppression: erstes `claude` darf keinen Wizard zeigen --------
 check "hasCompletedOnboarding = true in .claude.json (default)" \
