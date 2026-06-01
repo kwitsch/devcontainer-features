@@ -1,0 +1,48 @@
+name: "PR - README sync gate"
+on:
+  pull_request:
+    paths:
+      - "src/**/devcontainer-feature.json"
+      - "src/**/NOTES.md"
+  workflow_dispatch:
+
+concurrency:
+  group: readme-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  readme-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout PR head branch via deploy key"
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          ssh-key: ${{ secrets.README_DEPLOY_KEY }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: "Regenerate feature READMEs"
+        run: |
+          set -euo pipefail
+          npx --yes -p @devcontainers/cli devcontainer features generate-docs \
+            --project-folder ./src \
+            --namespace kwitsch/devcontainer-features
+
+      - name: "Commit & verify README sync"
+        run: |
+          set -euo pipefail
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          if [ -n "$(git status --porcelain src/*/README.md)" ]; then
+            echo "::warning::Feature README out of sync — committing regenerated docs."
+            git add src/*/README.md
+            git commit -m "docs: regenerate feature README"
+            git push origin "HEAD:${{ github.head_ref }}"
+            echo "::error::README was out of sync; pushed regenerated docs. The re-triggered run will pass."
+            exit 1
+          fi
+          echo "Feature README is in sync."
