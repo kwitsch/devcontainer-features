@@ -40,7 +40,7 @@ jobs:
           if [ -n "$(git status --porcelain src/*/README.md)" ]; then
             echo "::warning::Feature README out of sync — committing regenerated docs."
             git add src/*/README.md
-            git commit -m "docs: regenerate feature README [skip ci]"
+            git commit -m "docs: regenerate feature README"
             git push origin "HEAD:${{ github.head_ref }}"
             echo "::error::README was out of sync; pushed regenerated docs. The re-triggered run will pass."
             exit 1
