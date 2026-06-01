@@ -201,14 +201,25 @@ DEFAULT_MODE="${CLAUDE_DEFAULT_MODE:-}"
 cur_settings="$(read_json_or_empty "$TARGET_SETTINGS")"
 new_settings="$cur_settings"
 
-# defaultMode: nur anfassen wenn Option nicht leer
-if [[ -n "$DEFAULT_MODE" ]]; then
-    new_settings="$(printf '%s' "$new_settings" | jq --arg mode "$DEFAULT_MODE" '
+# Effektiver Modus: Option ist Override, sonst Host-Wert (nur wenn vorhanden).
+#   Option gesetzt          -> Option gewinnt.
+#   Option leer + Host hat   -> Host-permissions.defaultMode wird uebernommen.
+#   Option leer + Host leer  -> EFFECTIVE_MODE bleibt leer, settings.json wird
+#                               unten NICHT angefasst (keine Spiegelung/Loeschen).
+EFFECTIVE_MODE="$DEFAULT_MODE"
+if [[ -z "$EFFECTIVE_MODE" && -r "$HOST_SETTINGS" ]] && \
+   jq -e . "$HOST_SETTINGS" >/dev/null 2>&1; then
+    EFFECTIVE_MODE="$(jq -r '.permissions.defaultMode // empty' "$HOST_SETTINGS" 2>/dev/null || true)"
+fi
+
+# defaultMode: nur anfassen wenn ein effektiver Modus bestimmt wurde.
+if [[ -n "$EFFECTIVE_MODE" ]]; then
+    new_settings="$(printf '%s' "$new_settings" | jq --arg mode "$EFFECTIVE_MODE" '
         .permissions = ((.permissions // {}) | .defaultMode = $mode)
     ')"
 
     # Pre-accept des Opt-in-Dialogs fuer den jeweiligen Modus.
-    case "$DEFAULT_MODE" in
+    case "$EFFECTIVE_MODE" in
         auto)
             new_settings="$(printf '%s' "$new_settings" | jq '.skipAutoPermissionPrompt = true')"
             ;;
@@ -250,7 +261,7 @@ fi
 
 if [[ "$(printf '%s' "$cur_settings" | jq -S .)" != \
       "$(printf '%s' "$new_settings" | jq -S .)" ]]; then
-    log "patching ${TARGET_SETTINGS} (defaultMode=${DEFAULT_MODE:-<unchanged>}, remoteControl=${REMOTE_CONTROL}, useHostStatusbar=${USE_HOST_STATUSBAR})"
+    log "patching ${TARGET_SETTINGS} (defaultMode=${EFFECTIVE_MODE:-<unchanged>}, remoteControl=${REMOTE_CONTROL}, useHostStatusbar=${USE_HOST_STATUSBAR})"
     tmp_file="$(mktemp)"
     printf '%s\n' "$new_settings" > "$tmp_file"
     install_for_target "$tmp_file" "$TARGET_SETTINGS" 600

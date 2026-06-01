@@ -1,7 +1,9 @@
 #!/bin/bash
 # Scenario: defaultMode = "bypassPermissions"
-# Verifies that an explicitly set mode is written to settings.json (host wizard
-# state would otherwise win since the default is now empty).
+# Verifies that an explicitly set mode is written to settings.json. Exercises the
+# option-override path: the CI host stub sets permissions.defaultMode="auto", but
+# the explicit option must win, so settings.json carries "bypassPermissions" (and
+# the matching skipDangerousModePermissionPrompt flag) instead of the host's "auto".
 
 set -e
 source dev-container-features-test-lib

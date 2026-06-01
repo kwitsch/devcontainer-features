@@ -1,10 +1,12 @@
 #!/bin/bash
-# Scenario: defaultMode="" (skip), remoteControl=false, remoteControlServer=false,
-# useHostStatusbar=false
+# Scenario: defaultMode="" (host mirror), remoteControl=false,
+# remoteControlServer=false, useHostStatusbar=false
 # Verifies that .claude.json gets only workspace trust (no remoteDialogSeen),
-# and settings.json is NOT touched (no defaultMode, no remoteControlAtStartup,
-# no skip*Permission flags from this Feature) — and that with useHostStatusbar=false
-# the host's statusLine is NOT mirrored into settings.json.
+# and that with defaultMode="" the host's permissions.defaultMode is mirrored
+# into settings.json — the CI host stub sets "auto", so settings.json must carry
+# defaultMode="auto" plus the skipAutoPermissionPrompt opt-in flag. remoteControl
+# stays off (no remoteControlAtStartup) and with useHostStatusbar=false the host's
+# statusLine is NOT mirrored into settings.json.
 
 set -e
 source dev-container-features-test-lib
@@ -15,16 +17,12 @@ check "target user resolved" test -n "$TARGET_USER"
 
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 
-# `claude install` may create settings.json with its own defaults — that's
-# fine. The Feature contract is: when defaultMode="" and remoteControl=false
-# we don't *set* any of these keys; they may exist with other values from
-# the upstream installer but must not equal the Feature's "on" state.
-check "settings.json has no permissions.defaultMode when option is empty" \
-    bash -c "
-        if [ -f '${TARGET_HOME}/.claude/settings.json' ]; then
-            jq -e '(.permissions.defaultMode // null) == null' '${TARGET_HOME}/.claude/settings.json'
-        fi
-    "
+# defaultMode="" mirrors the host's permissions.defaultMode (only when present).
+# The CI host stub sets "auto", so settings.json must carry it plus the matching
+# skipAutoPermissionPrompt opt-in flag. remoteControl=false still means no
+# remoteControlAtStartup; `claude install` may add unrelated defaults — fine.
+check "settings.json mirrors host permissions.defaultMode='auto' when option is empty" \
+    bash -c "jq -e '.permissions.defaultMode == \"auto\"' '${TARGET_HOME}/.claude/settings.json'"
 
 check "settings.json has no remoteControlAtStartup when remoteControl=false" \
     bash -c "
@@ -33,12 +31,8 @@ check "settings.json has no remoteControlAtStartup when remoteControl=false" \
         fi
     "
 
-check "settings.json has no skipAutoPermissionPrompt when defaultMode is empty" \
-    bash -c "
-        if [ -f '${TARGET_HOME}/.claude/settings.json' ]; then
-            jq -e '(.skipAutoPermissionPrompt // null) != true' '${TARGET_HOME}/.claude/settings.json'
-        fi
-    "
+check "settings.json has skipAutoPermissionPrompt=true (auto mirrored from host)" \
+    bash -c "jq -e '.skipAutoPermissionPrompt == true' '${TARGET_HOME}/.claude/settings.json'"
 
 check "settings.json has no statusLine when useHostStatusbar=false" \
     bash -c "
