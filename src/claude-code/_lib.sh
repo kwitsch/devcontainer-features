@@ -385,42 +385,59 @@ run_as_target_background() {
     echo "$pid"
 }
 
-# --- statusLine-Scripts aus dem Host-Mount verlinken ----------------------
-# Durchsucht den uebergebenen statusLine-command-String nach Tokens der Form
-# ~/.claude/<rel> bzw. $HOME/.claude/<rel> und legt fuer jede Datei, die im
-# Host-Mount (/host_claude/.claude/<rel>) existiert, einen Symlink
-# ${TARGET_DIR}/<rel> -> ${HOST_CLAUDE_MOUNT}/.claude/<rel> an, damit der
-# unveraenderte command im Container funktioniert.
+# --- statusLine: Host-Scripts verlinken + command lokalisieren -------------
+# Der Host-statusLine-command referenziert sein Script ueber den Host-Home —
+# als ~/.claude/<rel>, $HOME/.claude/<rel> ODER als absoluten Host-Home-Pfad
+# /home/<hostuser>/.claude/<rel> (letzteres schreibt Claude Codes /statusline
+# standardmaessig). Da der Container-User ein anderer ist (anderes $HOME),
+# zeigt ein absoluter Host-Pfad im Container ins Leere. Diese Funktion:
+#   (1) legt fuer jedes referenzierte .claude/<rel>-Script einen Symlink
+#       ${TARGET_DIR}/<rel> -> ${HOST_CLAUDE_MOUNT}/.claude/<rel> an, und
+#   (2) schreibt absolute Host-Home-Tokens im command auf den Container-Pfad
+#       um — und zwar das Home-PRAEFIX (/home/<hostuser>/.claude/ -> ${TARGET_DIR}/),
+#       damit ueberlappende/verschachtelte Pfade konsistent bleiben statt per
+#       Substring zerschnitten zu werden. ~/ und $HOME/ bleiben verbatim (sie
+#       loesen im Container ueber Shell-Expansion + Symlink korrekt auf).
 #
-# Bewusste Grenzen (vgl. NOTES.md): nur ~/.claude/-Pfade werden behandelt;
-# absolute Host-Home-Pfade, `npx ...` oder inline-commands bekommen keinen
-# Symlink (die Config wird trotzdem gespiegelt). Eine bereits existierende
-# *regulaere* Datei am Ziel wird NICHT ueberschrieben (nur warn).
-# `ln -sfn` ist idempotent.
+# Das (ggf. umgeschriebene) Ergebnis landet in der globalen Variable
+# STATUSLINE_COMMAND_LOCALIZED. Tokens, deren Quelle nicht im Host-Mount
+# existiert, bleiben unangetastet (kein Symlink, keine Praefix-Umschreibung) —
+# der command wird trotzdem gespiegelt, loggt aber einen Hinweis. Eine bereits
+# existierende *regulaere* Datei am Symlink-Ziel wird NICHT ueberschrieben.
+#
+# Erkannt werden nur whitespace-getrennte Woerter, die ALS GANZES ein
+# .claude/<rel>-Pfad sind (alle drei Schreibweisen). Damit greifen wir nicht
+# in URLs (https://x/.claude/y), VAR=/a:/b/.claude/c o.ae. hinein; npx-Aufrufe
+# und inline-Snippets ohne .claude-Bezug bleiben unveraendert.
 #
 # Voraussetzung: resolve_target_paths wurde aufgerufen (TARGET_DIR/TARGET_USER).
-link_host_statusline_scripts() {
+localize_host_statusline_command() {
     local command_str="$1"
+    STATUSLINE_COMMAND_LOCALIZED="$command_str"
     [[ -n "$command_str" ]] || return 0
-    [[ -n "${TARGET_DIR:-}" ]] || { warn "link_host_statusline_scripts: TARGET_DIR not set"; return 0; }
+    [[ -n "${TARGET_DIR:-}" ]] || { warn "localize_host_statusline_command: TARGET_DIR not set"; return 0; }
 
     local host_dir="${HOST_CLAUDE_MOUNT:-/host_claude}/.claude"
-    local tok rel src dst dstdir
-    while IFS= read -r tok; do
-        [[ -z "$tok" ]] && continue
-        rel="${tok#*/.claude/}"
-        # Kein .claude/-Praefix gefunden -> ueberspringen.
-        [[ -n "$rel" && "$rel" != "$tok" ]] || continue
+    local result="$command_str"
+    # Ein Wort ist genau dann ein Kandidat, wenn es vollstaendig die Form
+    # (~|$HOME|/abs)/.claude/<rel> hat — verankert mit ^…$ ueber das Wort.
+    local re='^(~|\$HOME|/[^[:space:]]*)/\.claude/[^[:space:]]+$'
+    local word rel src dst dstdir host_prefix
+    local -a words=()
+    read -ra words <<< "$command_str"
+    for word in "${words[@]}"; do
+        [[ "$word" =~ $re ]] || continue
+        rel="${word#*/.claude/}"
 
         src="${host_dir}/${rel}"
         dst="${TARGET_DIR}/${rel}"
 
         if [[ ! -e "$src" ]]; then
-            log "statusLine references ${tok} but ${src} not in host mount — skipping symlink"
+            log "statusLine references ${word} but ${src} not in host mount — leaving verbatim"
             continue
         fi
         if [[ -e "$dst" && ! -L "$dst" ]]; then
-            warn "refusing to overwrite regular file ${dst} with statusLine symlink"
+            warn "refusing to overwrite regular file ${dst} with statusLine symlink — leaving token verbatim"
             continue
         fi
 
@@ -434,6 +451,17 @@ link_host_statusline_scripts() {
 
         log "linking statusLine script ${dst} -> ${src}"
         run_as_target ln -sfn "$src" "$dst"
-    done < <(printf '%s\n' "$command_str" \
-        | grep -oE '(~|\$HOME)/\.claude/[^[:space:];|&"()<>]+' || true)
+
+        # Nur absolute Host-Home-Pfade umschreiben; das Home-Praefix (alles
+        # vor dem rel, also bis einschliesslich /.claude/) wird konsistent
+        # durch ${TARGET_DIR}/ ersetzt — abgeleitet aus rel, damit es exakt
+        # zum Symlink-Ziel ${TARGET_DIR}/${rel} passt. ~/ und $HOME/ loesen
+        # bereits korrekt auf und bleiben unveraendert.
+        if [[ "$word" == /* ]]; then
+            host_prefix="${word%"$rel"}"
+            result="${result//"$host_prefix"/"${TARGET_DIR}/"}"
+        fi
+    done
+
+    STATUSLINE_COMMAND_LOCALIZED="$result"
 }

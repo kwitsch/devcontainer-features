@@ -250,11 +250,17 @@ if [[ "$USE_HOST_STATUSBAR" == "true" && -r "$HOST_SETTINGS" ]] && \
 fi
 
 if [[ -n "$host_statusline" ]]; then
-    new_settings="$(printf '%s' "$new_settings" | \
-        jq --argjson sl "$host_statusline" '.statusLine = $sl')"
-    # Script(s) aus dem command verlinken (nur ~/.claude/-Pfade).
+    # Referenzierte ~/.claude/-Scripts aus dem Host-Mount verlinken und den
+    # command lokalisieren: absolute Host-Home-Pfade (Host-User != Container-
+    # User) werden auf den Container-Pfad ${TARGET_DIR}/<rel> umgeschrieben,
+    # damit die Statusleiste im Container aufloest. ~/ und $HOME/ bleiben verbatim.
     sl_command="$(printf '%s' "$host_statusline" | jq -r '.command // empty' 2>/dev/null || true)"
-    link_host_statusline_scripts "$sl_command"
+    localize_host_statusline_command "$sl_command"
+    new_settings="$(printf '%s' "$new_settings" | \
+        jq --argjson sl "$host_statusline" --arg cmd "$STATUSLINE_COMMAND_LOCALIZED" '
+            .statusLine = ($sl + (if ($sl.command // null) != null
+                                  then {command: $cmd} else {} end))
+        ')"
 else
     new_settings="$(printf '%s' "$new_settings" | jq 'del(.statusLine)')"
 fi
