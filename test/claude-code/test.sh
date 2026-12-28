@@ -1,24 +1,23 @@
 #!/bin/bash
-# Default test — Feature mit Standard-Optionen installiert.
-# Wird vom `devcontainer features test` Autorun-Mechanismus aufgerufen.
+# Default test — Feature installed with its default options.
+# Called by the autorun mechanism of `devcontainer features test`.
 #
-# CI stubt $HOME/.claude.json + $HOME/.claude/.credentials.json mit
-# minimalen valid-JSON-Dummies (siehe .github/workflows/test.yaml), damit
-# postCreate/postStart ihren Happy-Path durchlaufen. Echte Marketplace-/
-# Plugin-Installs werden trotzdem nicht erreicht (kein Login).
+# CI stubs $HOME/.claude.json + $HOME/.claude/.credentials.json with minimal
+# valid JSON dummies (see .github/workflows/test.yaml), so that
+# postCreate/postStart run their happy path.
 #
-# Verifiziert werden:
-#   - Build-Time-Artefakte: Cache-Binary, Lifecycle-Skripte, Tooling
-#   - onCreate-Output: `claude install` Launcher unter ~/.local/bin/claude
-#   - postCreate-Output: Credentials/.claude.json in Target-User-Home
-#   - postStart-Output: workspace trust + defaultMode in den Config-Files
+# Verified are:
+#   - Build-time artifacts: cached binary, lifecycle scripts, tooling
+#   - onCreate output: `claude install` launcher at ~/.local/bin/claude
+#   - postCreate output: credentials/.claude.json in the target user's home
+#   - postStart output: workspace trust + defaultMode in the config files
 
 set -e
 
 # Import test library — provides `check` and `reportResults`
 source dev-container-features-test-lib
 
-# --- Build-Time Artefakte -------------------------------------------------
+# --- Build-time artifacts -------------------------------------------------
 check "jq installed" command -v jq
 check "curl installed" command -v curl
 check "sudo installed" command -v sudo
@@ -42,7 +41,7 @@ check "lifecycle: postCreate.sh executable" \
 check "lifecycle: postStart.sh executable" \
     test -x /usr/local/share/claude-code/postStart.sh
 
-# --- PATH-Vererbung -------------------------------------------------------
+# --- PATH inheritance -----------------------------------------------------
 # Negative assertion: the legacy /opt/claude-code/bin path (used in v0.2)
 # must not have leaked into /etc/environment. `! grep -q` returns success
 # iff the pattern is absent; if /etc/environment is missing, grep exits 2
@@ -50,8 +49,8 @@ check "lifecycle: postStart.sh executable" \
 check "no /opt/claude-code/bin leftover in /etc/environment" \
     bash -c '! grep -q "/opt/claude-code/bin" /etc/environment 2>/dev/null'
 
-# --- onCreate-Resultat: claude installiert pro User -----------------------
-# Resolver-Logik aus _lib.sh inline: erster non-root, login-faehiger User
+# --- onCreate result: claude installed per user ---------------------------
+# Resolver logic of _lib.sh inline: first non-root login-capable user
 TARGET_USER="$(awk -F: '$3 >= 1000 && $3 < 65534 && $7 !~ /(nologin|false)$/ \
     { print $3":"$1 }' /etc/passwd | sort -n | head -n1 | cut -d: -f2)"
 check "target user resolved" test -n "$TARGET_USER"
@@ -68,8 +67,8 @@ check "claude launcher installed in target user home" \
 check "claude launcher executes via direct path" \
     "${TARGET_HOME}/.local/bin/claude" --version
 
-# --- postStart-Resultat: .claude.json + settings.json patches -------------
-# Default-Optionen (v1.3+): channel=latest, remoteControl=true,
+# --- postStart result: .claude.json + settings.json patches ---------------
+# Default options (v1.3+): channel=latest, remoteControl=true,
 #   defaultMode="" (host wins; stub host has "auto" → mirrored into settings.json),
 #   theme=""      (host wins; stub host has none → safety net → "dark").
 check "workspace trust applied to .claude.json" \
@@ -87,20 +86,20 @@ check "remoteDialogSeen = true in .claude.json (default)" \
 check "remoteControlAtStartup = true in settings.json (default)" \
     bash -c "jq -e '.remoteControlAtStartup == true' '${TARGET_HOME}/.claude/settings.json'"
 
-# defaultMode="" → Feature spiegelt den Host-permissions.defaultMode (nur wenn
-# vorhanden). Der CI-Host-Stub setzt "auto", also muss settings.json "auto"
-# tragen und das zugehoerige skipAutoPermissionPrompt-Flag gesetzt sein.
+# defaultMode="" → the Feature mirrors the host's permissions.defaultMode (if
+# there is one). The CI host stub sets "auto", so settings.json must carry
+# "auto" and the matching skipAutoPermissionPrompt flag.
 check "settings.json mirrors host permissions.defaultMode='auto' when option is empty (default)" \
     bash -c "jq -e '.permissions.defaultMode == \"auto\"' '${TARGET_HOME}/.claude/settings.json'"
 
 check "settings.json has skipAutoPermissionPrompt=true (auto mirrored from host)" \
     bash -c "jq -e '.skipAutoPermissionPrompt == true' '${TARGET_HOME}/.claude/settings.json'"
 
-# --- Wizard-Suppression: erstes `claude` darf keinen Wizard zeigen --------
+# --- Wizard suppression: the first `claude` must not show a wizard --------
 check "hasCompletedOnboarding = true in .claude.json (default)" \
     bash -c "jq -e '.hasCompletedOnboarding == true' '${TARGET_HOME}/.claude.json'"
 
-# Host-Stub hat kein theme → safety net in postStart forciert "dark".
+# The host stub has no theme → the safety net in postStart forces "dark".
 check "theme = 'dark' in .claude.json (safety net, host stub has no theme)" \
     bash -c "jq -e '.theme == \"dark\"' '${TARGET_HOME}/.claude.json'"
 

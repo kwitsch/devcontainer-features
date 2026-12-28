@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# postCreate.sh — Lifecycle-Hook, laeuft EINMAL beim Container-Create
-# (nach onCreate, nach Workspace-Mount, mit verfuegbarem Host-Bind-Mount).
+# postCreate.sh — lifecycle hook, runs ONCE at container create (after
+# onCreate and the workspace mount, with the host bind mount available).
 #
-# Aufgabe: Credentials + minimale .claude.json vom Host-Mount in den
-# Target-User-Home schreiben. Der `claude install`-Schritt ist in
-# onCreate.sh ausgelagert (Prebuild-cachebar).
+# Task: write credentials + a minimal .claude.json from the host mount to
+# the target user's home. The `claude install` step lives in onCreate.sh
+# (prebuild-cacheable).
 
 set -euo pipefail
 
@@ -20,14 +20,14 @@ command -v jq >/dev/null 2>&1 || fail "jq is required but not installed"
 
 resolve_target_paths
 
-# --- Workspace-Trust (unabhaengig von Host-Creds) -------------------------
-# Vor dem Soft-Exit-Pfad, damit der Trust-Dialog auch ohne Host-Creds
-# unterdrueckt wird (Claude haengt sonst beim ersten Aufruf am Trust-Prompt).
+# --- Workspace trust (independent of host credentials) --------------------
+# Before the soft-exit path, so that the trust dialog is suppressed without
+# host credentials too (the first claude call would hang at it otherwise).
 apply_workspace_trust
 
-# --- User-CLAUDE.md (unabhaengig von Host-Creds) --------------------------
-# Auch hier vor dem Soft-Exit, damit die claudeMd-Option auch ohne Host-Login
-# greift. Die Host-Merge-Branch checked selbst auf -r und faellt sonst weg.
+# --- User CLAUDE.md (independent of host credentials) ---------------------
+# Also before the soft exit, so that the claudeMd option works without a
+# host login. The host merge branch checks -r itself and is skipped if not.
 apply_user_claude_md
 
 # --- Validate host mount ---------------------------------------------------
@@ -41,9 +41,9 @@ if ! jq -e '.claudeAiOauth.accessToken and .claudeAiOauth.refreshToken' \
 fi
 
 # --- Build minimal .claude.json ------------------------------------------
-# Basis: Account + onboarding-Flag. Ohne weitere Felder reicht das NICHT, um
-# den First-Run-Wizard zu unterdruecken — Claude Code zeigt den Theme-Picker,
-# wenn .theme fehlt, und ggf. Tip-Dialoge, wenn .tipsHistory leer ist.
+# Basis: account + onboarding flag. Without further fields this is NOT enough
+# to suppress the first-run wizard — Claude Code shows the theme picker if
+# .theme is missing, and possibly tip dialogs if .tipsHistory is empty.
 extracted_json="$(jq '{
     userID:                 .userID,
     oauthAccount:           .oauthAccount,
@@ -56,9 +56,9 @@ if ! printf '%s' "$extracted_json" | \
     exit 0
 fi
 
-# Wizard-state vom Host uebernehmen (Whitelist) — sonst kommt der Wizard
-# trotz vorhandenem Login. Workspace-spezifische Felder (projects, mcpServers)
-# bewusst nicht uebernehmen — die werden in postStart.sh per-Workspace gesetzt.
+# Take over the wizard state from the host (allowlist) — the wizard appears
+# despite an existing login otherwise. Workspace-specific fields (projects,
+# mcpServers) are deliberately not taken over.
 if [[ "${CLAUDE_FORWARD_HOST_ONBOARDING:-true}" == "true" ]]; then
     extracted_json="$(printf '%s' "$extracted_json" | jq \
         --slurpfile host "$HOST_JSON" \
@@ -76,30 +76,30 @@ if [[ "${CLAUDE_FORWARD_HOST_ONBOARDING:-true}" == "true" ]]; then
         } | with_entries(select(.value != null)))')"
 fi
 
-# Option-Override fuer theme (gewinnt gegen Host).
+# Option override for theme (wins over the host).
 if [[ -n "${CLAUDE_THEME:-}" ]]; then
     extracted_json="$(printf '%s' "$extracted_json" | \
         jq --arg t "$CLAUDE_THEME" '.theme = $t')"
 fi
 
-# Fallback fuer firstStartTime — wenn weder Host noch Option gesetzt, das
-# eine Feld, das Claude Code als Wizard-Trigger nutzt, mit "jetzt" fuellen.
+# Fallback for firstStartTime, the field Claude Code uses as wizard trigger:
+# fill it with "now" if the host did not provide it.
 extracted_json="$(printf '%s' "$extracted_json" | jq '
     if .firstStartTime == null then .firstStartTime = (now * 1000 | floor) else . end
 ')"
 
 # --- Install ---------------------------------------------------------------
-# Harden TARGET_DIR einmalig — install_for_target laesst Parent-Dirs
-# bewusst unangetastet.
+# Harden TARGET_DIR once — install_for_target deliberately leaves parent
+# directories untouched.
 mkdir -p "$TARGET_DIR"
 chmod 700 "$TARGET_DIR"
 if [[ "$(id -u)" -eq 0 ]]; then
     chown "${TARGET_USER}:${TARGET_USER}" "$TARGET_DIR"
 fi
 
-# install_for_target schreibt nach mktemp im Zielverzeichnis und macht
-# einen atomaren rename. Damit folgen wir keinen Symlinks (das waere mit
-# plain `cp` / shell-redirect bei root-execution gefaehrlich).
+# install_for_target writes to a mktemp file in the target directory and
+# renames it atomically. This way no symlinks are followed (which would be
+# dangerous with a plain `cp` / shell redirect when running as root).
 install_for_target "$HOST_CREDS" "$TARGET_CREDS" 600
 
 tmp_json="$(mktemp)"
@@ -109,27 +109,26 @@ rm -f "$tmp_json"
 
 log "credentials and config installed for ${TARGET_USER}"
 
-# --- Plugins + Marketplaces (Reihenfolge: erst marketplaces, dann plugins) ---
-# Beide Optionen sind komma-getrennte Strings (Devcontainer-Feature-
-# Konvention; native Arrays werden nicht unterstuetzt). Items werden
-# zwischen den Kommas ge-trimmt; leere Items werden uebersprungen.
+# --- Plugins + marketplaces (order: marketplaces first, then plugins) -----
+# Both options are comma-separated strings (dev container Feature convention;
+# native arrays are not supported). Items are trimmed; empty items are
+# skipped.
 #
-# Hinweis: Diese Sektion laeuft nur, wenn die credential-setup-Section
-# nicht zuvor per `exit 0` ausgestiegen ist — entspricht der Anforderung
-# "nach erfolgreichem login".
+# Note: this section only runs if the credential setup above did not leave
+# with `exit 0` — which matches the requirement "after a successful login".
 MARKETPLACES_CSV="${CLAUDE_MARKETPLACES:-}"
 PLUGINS_CSV="${CLAUDE_PLUGINS:-}"
 
 if [[ -n "$MARKETPLACES_CSV" ]] || [[ -n "$PLUGINS_CSV" ]]; then
-    # Binary-Aufloesung: bevorzugt der vom `claude install` angelegte
-    # Launcher; sonst der Bootstrap-Cache.
+    # Binary resolution: prefer the launcher created by `claude install`,
+    # fall back to the bootstrap cache.
     CLAUDE_BIN="${TARGET_HOME}/.local/bin/claude"
     [[ -x "$CLAUDE_BIN" ]] || CLAUDE_BIN="/opt/claude-code/cache/claude"
 
     if [[ ! -x "$CLAUDE_BIN" ]]; then
         warn "no claude binary available — skipping plugin/marketplace setup"
     else
-        # --- (1) Marketplaces zuerst ----------------------------------------
+        # --- (1) Marketplaces first -----------------------------------------
         if [[ -n "$MARKETPLACES_CSV" ]]; then
             IFS=',' read -ra MARKETPLACES <<< "$MARKETPLACES_CSV"
             for mp in "${MARKETPLACES[@]}"; do
@@ -142,7 +141,7 @@ if [[ -n "$MARKETPLACES_CSV" ]] || [[ -n "$PLUGINS_CSV" ]]; then
             done
         fi
 
-        # --- (2) Plugins danach ---------------------------------------------
+        # --- (2) Plugins afterwards -----------------------------------------
         if [[ -n "$PLUGINS_CSV" ]]; then
             IFS=',' read -ra PLUGINS <<< "$PLUGINS_CSV"
             for plugin in "${PLUGINS[@]}"; do

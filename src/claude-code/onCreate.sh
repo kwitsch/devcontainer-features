@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
-# onCreate.sh — Lifecycle-Hook, laeuft EINMAL beim Container-Create.
+# onCreate.sh — lifecycle hook, runs ONCE at container create.
 #
-# Bei Prebuild-Workflows (z.B. Codespaces Prebuilds) laeuft dieses Skript
-# bereits im Prebuild-Job und das Ergebnis wird ins Prebuild-Image gebrannt.
-# Bei lokalen DevContainers laeuft es direkt vor postCreate.
+# In prebuild workflows (e.g. Codespaces prebuilds) this script already runs
+# in the prebuild job and the result is baked into the prebuild image. In
+# local dev containers it runs directly before postCreate.
 #
-# Voraussetzungen (von Feature):
-#   - /opt/claude-code/cache/claude existiert (von install.sh)
-#   - CLAUDE_TARGET_USER optional gesetzt; sonst Auto-Detect
+# Preconditions (provided by the Feature):
+#   - /opt/claude-code/cache/claude exists (from install.sh)
+#   - CLAUDE_TARGET_USER optionally set; auto-detection otherwise
 #
-# Channel-Aufloesung (siehe resolve_release_channel in _lib.sh):
-#   Feature-Option CLAUDE_CHANNEL -> Host-Settings -> Fallback "latest".
-#   Im Prebuild-Pfad (kein Host-Mount) greift der Fallback; das ist OK,
-#   weil postCreate/postStart spaeter ohnehin gegen den Host abgleichen
-#   und ein Reinstall nicht noetig ist, solange autoUpdates aktiv sind.
+# Channel resolution (see resolve_release_channel in _lib.sh):
+#   Feature option CLAUDE_CHANNEL -> host settings -> fallback "latest".
+#   The prebuild path (no host mount) uses the fallback; a reinstall is not
+#   necessary as long as autoUpdates are active.
 #
-# Effekt:
-#   - Fuehrt `claude install <channel>` als Target-User aus.
-#   - Erzeugt ~/.local/bin/claude (Symlink) +
-#     ~/.local/share/claude/versions/<v>/ (Binary).
-#   - Konfiguriert Shell-Integration (PATH-Eintrag in ~/.bashrc o.ae.).
+# Effect:
+#   - Runs `claude install <channel>` as the target user.
+#   - Creates ~/.local/bin/claude (symlink) +
+#     ~/.local/share/claude/versions/<v>/ (binary).
+#   - Configures the shell integration (PATH entry in ~/.bashrc or similar).
 
 set -euo pipefail
 

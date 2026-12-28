@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Unit test fuer localize_host_statusline_command (src/claude-code/_lib.sh).
-# Laeuft ohne Container/Docker: sourcet die Lib direkt und prueft Symlink-
-# Anlage + command-Umschreibung fuer alle drei Pfad-Schreibweisen.
+# Unit test for localize_host_statusline_command (src/claude-code/_lib.sh).
+# Runs without a container: sources the lib directly and checks the symlinks
+# and the command rewrite for all three path spellings.
 #
-# Hintergrund: Claude Codes /statusline schreibt den command standardmaessig
-# als absoluten Host-Home-Pfad (/home/<hostuser>/.claude/...). Der Container-
-# User ist ein anderer, daher muss dieser Pfad auf ${TARGET_DIR}/<rel>
-# umgeschrieben werden, sonst zeigt die Statusleiste ins Leere.
+# Background: Claude Code's /statusline writes the command as an absolute
+# host-home path (/home/<hostuser>/.claude/...) by default. The container
+# user is a different one, so this path must be rewritten to
+# ${TARGET_DIR}/<rel>, otherwise the status line points nowhere.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
