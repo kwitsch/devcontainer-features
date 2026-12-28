@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# install.sh — Feature build-time hook (laeuft als root).
+# install.sh — Feature build-time hook (runs as root).
 #
-# Rolle: Image-Build-Zeit Pre-Warm-Cache fuer das Claude Code Binary.
-#   - Laedt das aktuelle Binary nach /opt/claude-code/cache/claude
-#   - Setzt KEINE PATH-Erweiterung (uebernimmt `claude install` in onCreate)
-#   - Ruft `claude install` NICHT auf (das wuerde im Home von root landen)
+# Role: pre-warmed cache of the Claude Code binary at image build time.
+#   - Downloads the current binary to /opt/claude-code/cache/claude
+#   - Does NOT extend PATH (`claude install` in onCreate does that)
+#   - Does NOT call `claude install` (it would land in root's home)
 #
-# onCreate.sh ruft anschliessend
+# onCreate.sh then calls
 #       /opt/claude-code/cache/claude install <channel>
-# als Target-User auf — dieses Bootstrap-Binary kopiert sich nach
-# ~/.local/share/claude/versions/<v>/ und legt den Launcher unter
-# ~/.local/bin/claude an (hardcoded, vgl. anthropics/claude-code#21019).
+# as the target user — this bootstrap binary copies itself to
+# ~/.local/share/claude/versions/<v>/ and creates the launcher at
+# ~/.local/bin/claude (hardcoded, see anthropics/claude-code#21019).
 #
-# Download- und Verifikations-Logik 1:1 aus https://claude.ai/install.sh.
+# Download and verification logic is taken 1:1 from https://claude.ai/install.sh.
 
 set -euo pipefail
 
@@ -23,7 +23,7 @@ CC_CACHE_DIR="/opt/claude-code/cache"
 CC_CACHE_BIN="${CC_CACHE_DIR}/claude"
 CC_VERSION_FILE="${CC_CACHE_DIR}/VERSION"
 
-# --- Helper: cross-distro Paket-Install ------------------------------------
+# --- Helper: cross-distro package install ----------------------------------
 pkg_install() {
     if   command -v apt-get  >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
@@ -39,14 +39,14 @@ pkg_install() {
     fi
 }
 
-# --- (1) Tooling: jq, curl, ca-certificates, sudo (fuer postCreate) -------
+# --- (1) Tooling: jq, curl, ca-certificates, sudo (for postCreate) --------
 need=()
 command -v jq   >/dev/null 2>&1 || need+=("jq")
 command -v curl >/dev/null 2>&1 || need+=("curl" "ca-certificates")
 command -v sudo >/dev/null 2>&1 || need+=("sudo")
 [[ ${#need[@]} -gt 0 ]] && pkg_install "${need[@]}"
 
-# --- (2) Plattform-Detektion (1:1 aus claude.ai/install.sh) ----------------
+# --- (2) Platform detection (1:1 from claude.ai/install.sh) ----------------
 case "$(uname -s)" in
     Linux) ;;
     *) echo "ERROR: Feature only supports Linux containers (got $(uname -s))" >&2; exit 1 ;;
@@ -60,16 +60,16 @@ esac
 
 if [ -f /lib/libc.musl-x86_64.so.1 ] \
    || [ -f /lib/libc.musl-aarch64.so.1 ] \
-   || ldd /bin/ls 2>&1 | grep -q musl; then
+   || grep -q musl <<< "$(ldd /bin/ls 2>&1)"; then
     platform="linux-${arch}-musl"
 else
     platform="linux-${arch}"
 fi
 
-# --- (3) Download + Checksum -----------------------------------------------
-# Das Bootstrap fragt IMMER /latest ab (es gibt keinen /stable HTTP-Pfad);
-# die Channel-Auswahl `stable|latest` kommt erst beim `claude install`
-# Aufruf in postCreate ins Spiel.
+# --- (3) Download + checksum -----------------------------------------------
+# The bootstrap ALWAYS queries /latest (there is no /stable HTTP path); the
+# channel choice `stable|latest` only matters for the `claude install` call
+# in onCreate.
 DOWNLOAD_BASE_URL="https://downloads.claude.ai/claude-code-releases"
 TMP_DIR="$(mktemp -d -t claude-code.XXXXXX)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -92,30 +92,30 @@ actual="$(sha256sum "$tmp_bin" | cut -d' ' -f1)"
 [[ "$actual" == "$checksum" ]] \
     || { echo "ERROR: checksum mismatch (expected $checksum, got $actual)" >&2; exit 1; }
 
-# --- (4) Cache ablegen (world-read+exec, kein PATH-Eintrag) ---------------
-# Mode 0755: das Cache-Binary muss vom Target-User aufgerufen werden koennen
-# (`claude install`). World-exec ist OK weil der Cache nur als Bootstrap-
-# Quelle dient — der "produktive" claude-Aufruf erfolgt ueber den von
-# `claude install` angelegten Launcher in ~/.local/bin/claude.
+# --- (4) Store the cache (world-read+exec, no PATH entry) -----------------
+# Mode 0755: the target user must be able to run the cached binary (`claude
+# install`). World-exec is fine because the cache only serves as the bootstrap
+# source — the "productive" claude is the launcher that `claude install`
+# creates at ~/.local/bin/claude.
 install -d -m 0755 "$CC_CACHE_DIR"
 install -m 0755 "$tmp_bin" "$CC_CACHE_BIN"
 echo "$version" > "$CC_VERSION_FILE"
 chmod 0644 "$CC_VERSION_FILE"
 echo "==> Cached claude ${version} at ${CC_CACHE_BIN}"
 
-# --- (5) Lifecycle-Skripte + Library --------------------------------------
+# --- (5) Lifecycle scripts + library --------------------------------------
 install -d -m 0755 "$FEATURE_DIR"
 install -m 0644 "$SRC_DIR/_lib.sh"       "$FEATURE_DIR/_lib.sh"
 install -m 0755 "$SRC_DIR/onCreate.sh"   "$FEATURE_DIR/onCreate.sh"
 install -m 0755 "$SRC_DIR/postCreate.sh" "$FEATURE_DIR/postCreate.sh"
 install -m 0755 "$SRC_DIR/postStart.sh"  "$FEATURE_DIR/postStart.sh"
 
-# --- (6) Persistiere Options als Runtime-Config --------------------------
-# Options sind nur waehrend install.sh als env vars verfuegbar; die
-# Lifecycle-Hooks (onCreate/postCreate/postStart) sehen sie nicht. Im
-# Feature-Manifest containerEnv wird ${templateOption:...} vom CLI NICHT
-# substituiert (das ist Template-Syntax). Wir persistieren die Werte
-# daher hier in einer Datei, die _lib.sh am Anfang sourcet.
+# --- (6) Persist the options as runtime config ----------------------------
+# Options are only available as env vars while install.sh runs; the lifecycle
+# hooks (onCreate/postCreate/postStart) do not see them. The CLI does NOT
+# substitute ${templateOption:...} in the containerEnv of a Feature manifest
+# (that is Template syntax). The values are therefore persisted in a file
+# that _lib.sh sources at its start.
 CONFIG_ENV="${FEATURE_DIR}/config.env"
 # Use ${VAR-default} (not ${VAR:-default}) so that an *explicit empty*
 # user value — e.g. defaultMode="" — is preserved instead of being

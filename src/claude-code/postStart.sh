@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# postStart.sh — laeuft bei jedem Container-Start.
+# postStart.sh — runs on every container start.
 #
-# Aufgaben:
-#   (1) Credentials refreshen, wenn der Host neuere Tokens hat
-#       (Kriterium: claudeAiOauth.expiresAt strikt groesser).
-#   (2) Bei Account-Wechsel auf dem Host (anderer userID) Account-Felder
-#       in die existierende .claude.json mergen — Trust-/Dialog-Felder
-#       bleiben dabei erhalten.
-#   (3) Workspace-Trust (per-Projekt) + remoteDialogSeen in .claude.json.
-#   (4) settings.json: permissions.defaultMode, remoteControlAtStartup
-#       und die zugehoerigen skip*-Opt-in-Flags. Wichtig: remoteControl
-#       UND auto-mode-Opt-out leben in settings.json, NICHT in .claude.json
-#       (Stand Claude Code >= 2.1.83).
+# Tasks:
+#   (1) Refresh the credentials if the host has newer tokens
+#       (criterion: claudeAiOauth.expiresAt strictly greater).
+#   (2) On an account change on the host (different userID), merge the
+#       account fields into the existing .claude.json — trust/dialog fields
+#       are preserved.
+#   (3) Workspace trust (per project) + remoteDialogSeen in .claude.json.
+#   (4) settings.json: permissions.defaultMode, remoteControlAtStartup and
+#       the matching skip* opt-in flags. Important: remoteControl AND the
+#       auto-mode opt-out live in settings.json, NOT in .claude.json
+#       (as of Claude Code >= 2.1.83).
 
 set -euo pipefail
 
 SCRIPT_TAG="claude-refresh"
+# shellcheck source=src/claude-code/_lib.sh
 . "$(dirname "$(readlink -f "$0")")/_lib.sh"
 
 HOST_DIR="${HOST_CLAUDE_MOUNT:-/host_claude}"
@@ -27,18 +28,6 @@ HOST_SETTINGS="${HOST_DIR}/.claude/settings.json"
 command -v jq >/dev/null 2>&1 || { warn "jq not found — skipping"; exit 0; }
 
 resolve_target_paths
-
-# Read a target-side JSON file, falling back to {} if missing or malformed.
-# Prevents `set -euo pipefail` from killing the script on a corrupted
-# .claude.json (manual edits, partial writes, etc.).
-read_json_or_empty() {
-    local f="$1"
-    if [[ -f "$f" ]] && jq -e . "$f" >/dev/null 2>&1; then
-        cat "$f"
-    else
-        printf '{}'
-    fi
-}
 
 # Validate host credentials once; downstream steps gate on this flag rather
 # than aborting the whole script — workspace trust and defaultMode below
@@ -52,10 +41,10 @@ else
     log "host credentials missing or malformed — skipping credential refresh"
 fi
 
-# --- (1) Credentials: kopieren wenn Host strikt neuer oder Container fehlt
+# --- (1) Credentials: copy if the host is strictly newer or none exist yet
 if [[ "$HOST_CREDS_OK" == "1" ]]; then
-    # `tonumber? // 0`: bei null/missing/string-Werten faellt auf 0 zurueck,
-    # statt mit ParseError unter set -e die ganze Hook abzubrechen.
+    # `tonumber? // 0`: null/missing/string values fall back to 0 instead of
+    # aborting the whole hook with a parse error under set -e.
     host_expires=$(jq -r '(.claudeAiOauth.expiresAt | tonumber? // 0)' "$HOST_CREDS")
 
     if [[ ! -f "$TARGET_CREDS" ]]; then
@@ -70,8 +59,8 @@ if [[ "$HOST_CREDS_OK" == "1" ]]; then
     fi
 fi
 
-# --- (2) .claude.json: bei userID-Wechsel Account-Felder mergen -----------
-#       (nicht ersetzen — sonst gingen Trust-/RemoteControl-Felder verloren)
+# --- (2) .claude.json: merge the account fields when the userID changed ---
+#       (no replacement — trust/remote control fields would be lost)
 FORWARD_HOST_ONBOARDING="${CLAUDE_FORWARD_HOST_ONBOARDING:-true}"
 THEME_OPT="${CLAUDE_THEME:-}"
 
@@ -83,10 +72,11 @@ if [[ "$HOST_CREDS_OK" == "1" && -r "$HOST_JSON" ]] && \
     if [[ -n "$host_uid" && "$host_uid" != "$container_uid" ]]; then
         log "userID changed on host — merging account fields into .claude.json"
         current="$(read_json_or_empty "$TARGET_JSON")"
-        merged="$(jq -n \
-            --argjson cur "$current" \
+        # `+` replaces oauthAccount as a whole: a recursive merge would keep
+        # fields of the previous account that the new one does not have.
+        merged="$(printf '%s' "$current" | jq \
             --slurpfile host "$HOST_JSON" \
-            '$cur * {
+            '. + {
                 userID:                 $host[0].userID,
                 oauthAccount:           $host[0].oauthAccount,
                 hasCompletedOnboarding: true
@@ -98,13 +88,13 @@ if [[ "$HOST_CREDS_OK" == "1" && -r "$HOST_JSON" ]] && \
     fi
 fi
 
-# --- (2b) Wizard-state idempotent nachziehen ------------------------------
-#       Schliesst zwei Luecken:
-#         - aeltere Feature-Versionen haben kein theme/firstStartTime
-#           geschrieben (re-run auf persistent volume).
-#         - Host wurde nach Container-Create neu eingeloggt (postCreate
-#           war bereits durch, hat aber nur Account-Felder uebernommen).
-#       Bestehende Werte werden NICHT ueberschrieben (ausser Theme-Option).
+# --- (2b) Add missing wizard state idempotently ---------------------------
+#       Closes two gaps:
+#         - older Feature versions did not write theme/firstStartTime
+#           (re-run on a persistent volume).
+#         - the host logged in again after container create (postCreate was
+#           already done, and only the account fields were taken over).
+#       Existing values are NOT overwritten (except by the theme option).
 current="$(read_json_or_empty "$TARGET_JSON")"
 desired_wizard="$current"
 
@@ -127,17 +117,17 @@ if [[ "$FORWARD_HOST_ONBOARDING" == "true" && -r "$HOST_JSON" ]] && \
          | $h * .')"
 fi
 
-# Theme-Option wirkt als Override (gewinnt sowohl ueber Host als auch
-# ueber bestehenden Wert) — sonst bliebe ein vom Host uebernommener Wert
-# trotz explizitem Option-Wert.
+# The theme option is an override (it wins over the host as well as over an
+# existing value) — a value taken over from the host would stay otherwise,
+# despite an explicit option value.
 if [[ -n "$THEME_OPT" ]]; then
     desired_wizard="$(printf '%s' "$desired_wizard" | \
         jq --arg t "$THEME_OPT" '.theme = $t')"
 fi
 
-# Sicherheitsnetz: wenn theme nach all dem immer noch leer ist (z.B. weder
-# Host noch Option setzen es), default auf "dark" — dann kommt der Picker
-# garantiert nicht.
+# Safety net: if theme is still empty after all of this (e.g. neither host
+# nor option set it), default to "dark" — the picker is then guaranteed not
+# to appear.
 desired_wizard="$(printf '%s' "$desired_wizard" | jq '
     if (.theme // "") == "" then .theme = "dark" else . end
   | if .hasCompletedOnboarding != true then .hasCompletedOnboarding = true else . end
@@ -153,23 +143,23 @@ if [[ "$(printf '%s' "$current"        | jq -S .)" != \
     rm -f "$tmp_file"
 fi
 
-# --- (3a) Workspace-Trust (idempotent re-apply — auch postCreate.sh setzt
-#          das schon beim Container-Create, hier nochmal fuer den Fall dass
-#          der Workspace zwischen den Starts geaendert wurde).
+# --- (3a) Workspace trust (idempotent re-apply — postCreate.sh already
+#          sets it at container create; repeated here in case the workspace
+#          changed between two starts).
 apply_workspace_trust
 
-# --- (3c) User-CLAUDE.md (idempotent re-apply — postCreate hat das beim
-#          Create schon einmal geschrieben, hier ziehen wir Aenderungen am
-#          Host-File nach. Diff-Check innerhalb der Funktion skippt das
-#          Schreiben, wenn der berechnete Inhalt identisch ist).
+# --- (3c) User CLAUDE.md (idempotent re-apply — postCreate already wrote it
+#          at create time; this picks up changes of the host file. The diff
+#          check inside the function skips the write if the computed content
+#          is identical).
 apply_user_claude_md
 
-# --- (3b) remoteDialogSeen + remoteControlAtStartup-Migration in .claude.json
-#         remoteDialogSeen:  Top-level Flag — nur wenn remoteControl=true
-#                            (sonst erscheint der einmalige Remote-Control-
-#                            Hinweisdialog).
+# --- (3b) remoteDialogSeen + remoteControlAtStartup migration in .claude.json
+#         remoteDialogSeen:  top-level flag — only if remoteControl=true
+#                            (the one-time Remote Control notice dialog
+#                            appears otherwise).
 REMOTE_CONTROL="${CLAUDE_REMOTE_CONTROL:-true}"
-# Workspace-Pfad wird unten in Section (5) (remoteControlServer) gebraucht.
+# The workspace path is needed in section (5) (remoteControlServer) below.
 WORKSPACE="$(resolve_workspace_folder)"
 
 current="$(read_json_or_empty "$TARGET_JSON")"
@@ -178,9 +168,9 @@ desired="$current"
 if [[ "$REMOTE_CONTROL" == "true" ]]; then
     desired="$(printf '%s' "$desired" | jq '.remoteDialogSeen = true')"
 fi
-# Migrationspfad: aeltere Feature-Versionen haben remoteControlAtStartup
-# faelschlich hierher geschrieben — entfernen, sonst bleibt der tote Key
-# in der Datei und stiftet Verwirrung. Der echte Wert sitzt in settings.json.
+# Migration path: older Feature versions wrote remoteControlAtStartup here by
+# mistake — remove it, otherwise the dead key stays in the file and causes
+# confusion. The real value lives in settings.json.
 desired="$(printf '%s' "$desired" | jq 'del(.remoteControlAtStartup)')"
 
 if [[ "$(printf '%s' "$current"  | jq -S .)" != \
@@ -193,32 +183,32 @@ if [[ "$(printf '%s' "$current"  | jq -S .)" != \
 fi
 
 # --- (4) settings.json: defaultMode + remoteControlAtStartup + skip flags
-#       Realer logged-in Zustand zeigt: alle drei Keys leben hier, NICHT
-#       in .claude.json. Die skip*-Flags unterdruecken die einmaligen
-#       Opt-in-Dialoge fuer auto/bypassPermissions.
+#       A real logged-in state shows: all three keys live here, NOT in
+#       .claude.json. The skip* flags suppress the one-time opt-in dialogs
+#       for auto/bypassPermissions.
 DEFAULT_MODE="${CLAUDE_DEFAULT_MODE:-}"
 
 cur_settings="$(read_json_or_empty "$TARGET_SETTINGS")"
 new_settings="$cur_settings"
 
-# Effektiver Modus: Option ist Override, sonst Host-Wert (nur wenn vorhanden).
-#   Option gesetzt          -> Option gewinnt.
-#   Option leer + Host hat   -> Host-permissions.defaultMode wird uebernommen.
-#   Option leer + Host leer  -> EFFECTIVE_MODE bleibt leer, settings.json wird
-#                               unten NICHT angefasst (keine Spiegelung/Loeschen).
+# Effective mode: the option is an override, otherwise the host value (if any).
+#   Option set                -> option wins.
+#   Option empty + host set   -> the host's permissions.defaultMode is used.
+#   Option empty + host empty -> EFFECTIVE_MODE stays empty and settings.json
+#                                is NOT touched below (no mirroring/deletion).
 EFFECTIVE_MODE="$DEFAULT_MODE"
 if [[ -z "$EFFECTIVE_MODE" && -r "$HOST_SETTINGS" ]] && \
    jq -e . "$HOST_SETTINGS" >/dev/null 2>&1; then
     EFFECTIVE_MODE="$(jq -r '.permissions.defaultMode // empty' "$HOST_SETTINGS" 2>/dev/null || true)"
 fi
 
-# defaultMode: nur anfassen wenn ein effektiver Modus bestimmt wurde.
+# defaultMode: only touch it if an effective mode was determined.
 if [[ -n "$EFFECTIVE_MODE" ]]; then
     new_settings="$(printf '%s' "$new_settings" | jq --arg mode "$EFFECTIVE_MODE" '
         .permissions = ((.permissions // {}) | .defaultMode = $mode)
     ')"
 
-    # Pre-accept des Opt-in-Dialogs fuer den jeweiligen Modus.
+    # Pre-accept the opt-in dialog of the respective mode.
     case "$EFFECTIVE_MODE" in
         auto)
             new_settings="$(printf '%s' "$new_settings" | jq '.skipAutoPermissionPrompt = true')"
@@ -229,19 +219,19 @@ if [[ -n "$EFFECTIVE_MODE" ]]; then
     esac
 fi
 
-# remoteControlAtStartup: idempotent setzen oder entfernen
+# remoteControlAtStartup: set or remove it idempotently
 if [[ "$REMOTE_CONTROL" == "true" ]]; then
     new_settings="$(printf '%s' "$new_settings" | jq '.remoteControlAtStartup = true')"
 else
-    # Explizit entfernen — sonst bleibt auf persistent volumes nach einem
-    # frueheren remoteControl=true die Auto-Registrierung haengen.
+    # Remove it explicitly — on persistent volumes the auto-registration would
+    # otherwise survive an earlier remoteControl=true.
     new_settings="$(printf '%s' "$new_settings" | jq 'del(.remoteControlAtStartup)')"
 fi
 
-# statusLine: strikte Spiegelung des Host-Zustands.
-#   useHostStatusbar=true + Host hat statusLine -> uebernehmen + Scripts linken
-#   useHostStatusbar=true + Host ohne statusLine -> entfernen
-#   useHostStatusbar=false                       -> entfernen
+# statusLine: strict mirror of the host state.
+#   useHostStatusbar=true + host has statusLine -> take over + link scripts
+#   useHostStatusbar=true + host without one    -> remove
+#   useHostStatusbar=false                      -> remove
 USE_HOST_STATUSBAR="${CLAUDE_USE_HOST_STATUSBAR:-true}"
 host_statusline=""
 if [[ "$USE_HOST_STATUSBAR" == "true" && -r "$HOST_SETTINGS" ]] && \
@@ -250,10 +240,10 @@ if [[ "$USE_HOST_STATUSBAR" == "true" && -r "$HOST_SETTINGS" ]] && \
 fi
 
 if [[ -n "$host_statusline" ]]; then
-    # Referenzierte ~/.claude/-Scripts aus dem Host-Mount verlinken und den
-    # command lokalisieren: absolute Host-Home-Pfade (Host-User != Container-
-    # User) werden auf den Container-Pfad ${TARGET_DIR}/<rel> umgeschrieben,
-    # damit die Statusleiste im Container aufloest. ~/ und $HOME/ bleiben verbatim.
+    # Link the referenced ~/.claude/ scripts from the host mount and localize
+    # the command: absolute host-home paths (host user != container user) are
+    # rewritten to the container path ${TARGET_DIR}/<rel>, so that the status
+    # line resolves in the container. ~/ and $HOME/ stay verbatim.
     sl_command="$(printf '%s' "$host_statusline" | jq -r '.command // empty' 2>/dev/null || true)"
     localize_host_statusline_command "$sl_command"
     new_settings="$(printf '%s' "$new_settings" | \
@@ -274,8 +264,8 @@ if [[ "$(printf '%s' "$cur_settings" | jq -S .)" != \
     rm -f "$tmp_file"
 fi
 
-# --- (5) Optional: claude remote-control --spawn worktree als Daemon -----
-#       (Feature-Option remoteControlServer = true)
+# --- (5) Optional: claude remote-control --spawn worktree as a daemon -----
+#       (Feature option remoteControlServer = true)
 START_RC_SERVER="${CLAUDE_REMOTE_CONTROL_SERVER:-false}"
 
 if [[ "$START_RC_SERVER" == "true" ]]; then
@@ -287,11 +277,11 @@ if [[ "$START_RC_SERVER" == "true" ]]; then
         PID_FILE="${TARGET_DIR}/remote-control.pid"
         LOG_FILE="${TARGET_DIR}/remote-control.log"
 
-        # Idempotenz: schon laufenden Daemon erkennen
-        if [[ -r "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null; then
+        # Idempotency: detect a daemon that is already running
+        if remote_control_running "$PID_FILE"; then
             log "claude remote-control already running (pid $(cat "$PID_FILE")) — skipping spawn"
         else
-            # Bevorzugt den vom `claude install` angelegten Launcher, sonst Cache-Binary
+            # Prefer the launcher created by `claude install`, else the cached binary
             CLAUDE_BIN="${TARGET_HOME}/.local/bin/claude"
             [[ -x "$CLAUDE_BIN" ]] || CLAUDE_BIN="/opt/claude-code/cache/claude"
 
@@ -302,7 +292,7 @@ if [[ "$START_RC_SERVER" == "true" ]]; then
                         "$CLAUDE_BIN" remote-control --spawn worktree); then
                 echo "$pid" > "$PID_FILE"
                 if [[ "$(id -u)" -eq 0 ]]; then
-                    chown "${TARGET_USER}:${TARGET_USER}" \
+                    chown "${TARGET_USER}:" \
                         "$PID_FILE" "$LOG_FILE" 2>/dev/null || true
                 fi
                 log "remote-control daemon spawned (pid=${pid})"

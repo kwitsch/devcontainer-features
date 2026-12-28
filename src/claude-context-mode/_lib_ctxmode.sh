@@ -48,7 +48,11 @@ ctxmode_already_installed() {
     # Coarse match: any plugin name containing 'context-mode' counts as installed.
     # False-positive risk with third-party forks is accepted — it prevents a
     # double-install of the canonical plugin in the common case.
-    run_as_target "$bin" plugin list 2>/dev/null | grep -qi 'context-mode'
+    # The list is read completely first: `grep -q` leaves at the first match, and
+    # under `pipefail` the SIGPIPE of the writer would look like "not installed".
+    local plugins
+    plugins="$(run_as_target "$bin" plugin list 2>/dev/null)" || return 1
+    grep -qi 'context-mode' <<< "$plugins"
 }
 
 # Idempotent install of the context-mode marketplace + plugin. Always returns 0

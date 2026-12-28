@@ -45,7 +45,7 @@ check ".claude.json has no remoteDialogSeen when remoteControl=false" \
     bash -c "jq -e '(.remoteDialogSeen // null) != true' \
              '${TARGET_HOME}/.claude.json'"
 
-# Workspace trust remains active (immer aktiv, kein Toggle)
+# Workspace trust remains active (always on, no toggle)
 check "workspace trust still applied" \
     bash -c "jq -e '.projects | to_entries | length > 0' \
              '${TARGET_HOME}/.claude.json'"

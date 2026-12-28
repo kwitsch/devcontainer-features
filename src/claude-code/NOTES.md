@@ -20,7 +20,7 @@ Container lifecycle:
 
     postStart  ── token refresh (if host has newer `expiresAt`)
                ── workspace trust + remoteDialogSeen in ~/.claude.json
-               ── idempotent wizard-state nachziehen (handles host re-login
+               ── idempotently add missing wizard state (handles host re-login
                   or older Feature versions that did not write theme)
                ── permissions.defaultMode + remoteControlAtStartup +
                   skipAutoPermissionPrompt / skipDangerousModePermissionPrompt
@@ -72,12 +72,12 @@ In that mode `${localEnv:HOME}` is `/home/<wsl-user>` (the WSL home where Claude
 | Scenario | Behavior |
 |---|---|
 | No host credentials present | `postCreate` soft-fails (`exit 0`); the container is still usable, Claude prompts for login on first invocation. |
-| Workspace is not a git repo | `remoteControlServer` is skipped with a warning (—`spawn worktree` requires git). |
+| Workspace is not a git repo | `remoteControlServer` is skipped with a warning (`--spawn worktree` requires git). |
 | Target user differs between image build and runtime | Auto-detect runs on every lifecycle hook; no hardcoded UID. |
-| Re-run on persistent volume | `claude install` skipped if `~/.local/bin/claude` already exists. Token refresh only writes when host `expiresAt` is strictly greater than container's. |
+| Re-run on persistent volume | `claude install` skipped if `~/.local/bin/claude` already exists. Token refresh only writes when host `expiresAt` is strictly greater than container's. On container create, `postCreate` merges the account and wizard fields into an existing `~/.claude.json`; projects, MCP servers and other settings in it are kept. |
 | Host account switched (different `userID`) | `postStart` merges the new account fields into the existing `.claude.json` without losing workspace trust + remote-control settings. |
 | Workspace trust dialog | `postStart` writes `hasTrustDialogAccepted=true` + `hasCompletedProjectOnboarding=true` under `.projects[<path>]` for every immediate subdir of `/workspaces` — Claude checks trust per exact-path against the cwd, so the `/workspaces` parent itself is intentionally **not** added (would be a dead entry), and every repo opened from `/workspaces/*` stays trusted. |
-| Concurrent reads during token refresh | `postStart.sh` writes (credential refresh, `.claude.json` patch, `settings.json` patch) go through a `mktemp` + atomic `mv` helper on the same filesystem. The initial install in `postCreate.sh` uses plain `cp` / shell redirects after the host mount has been validated. |
+| Concurrent reads during token refresh | `postStart.sh` writes (credential refresh, `.claude.json` patch, `settings.json` patch) go through a `mktemp` + atomic `mv` helper on the same filesystem. The initial install in `postCreate.sh` uses the same helper. |
 | Host status-line script | With `useHostStatusbar=true`, `postStart` mirrors the host's `settings.json` `statusLine` into the container and symlinks the referenced `.claude/`-scoped script from the read-only mount, so the command runs. Because the container user differs from the host user, an **absolute** host-home command path (`/home/<hostuser>/.claude/…`, the form `/statusline` writes) is rewritten to the container path; `~/` and `$HOME/` tokens are left as-is. Strict mirror: `false` or a host without `statusLine` removes the key. A pre-existing regular file at the link target is never overwritten. |
 
 ## Configuration option notes
@@ -88,13 +88,13 @@ In that mode `${localEnv:HOME}` is `/home/<wsl-user>` (the WSL home where Claude
 
 **`remoteControl`** vs. **`remoteControlServer`** — these are independent:
 - `remoteControl=true` writes `remoteControlAtStartup=true` to `~/.claude/settings.json` (this is where Claude Code ≥ 2.1.83 actually reads it from — older docs that point at `~/.claude.json` are out of date) and sets `remoteDialogSeen=true` in `~/.claude.json` to suppress the one-time prompt. Result: every *interactive* `claude` session auto-registers for Remote Control.
-- `remoteControlServer=true` spawns a long-running `claude remote-control --spawn worktree` *daemon* in `postStart` even when no user is at the terminal. PID + log at `~/.claude/remote-control.{pid,log}`.
+- `remoteControlServer=true` spawns a long-running `claude remote-control --spawn worktree` *daemon* in `postStart` even when no user is at the terminal. PID + log at `~/.claude/remote-control.{pid,log}`. The PID file survives a container restart, so a start is only skipped when the PID belongs to a running `remote-control` process.
 
 **`marketplaces` / `plugins`** — comma-separated strings (devcontainer Feature options do not support native arrays). Items are trimmed of whitespace; empty items are skipped. Order is preserved. Both are only attempted if the credential setup did not soft-fail.
 
 **Claude Code VS Code extension** (`anthropic.claude-code`) — declared via the manifest's `customizations.vscode.extensions` field, which VS Code Remote / Codespaces / Cursor merges into the effective `devcontainer.json` and installs through the IDE's own marketplace integration on attach. Earlier versions tried to run `<code-cli> --install-extension anthropic.claude-code --force` from `postCreate.sh`, but the VS Code Remote CLI refuses to operate outside a VS Code-managed terminal (no `VSCODE_IPC_HOOK_CLI` socket → `"Command is only available in WSL or inside a Visual Studio Code terminal."`). The declarative path doesn't have that constraint — it runs in the IDE's extension-host process, not as a child of any container lifecycle hook. JetBrains and other non-VS-Code hosts ignore the `customizations.vscode` block, which is the desired behaviour (the extension is VS Code only).
 
-**`forwardHostOnboarding` / `theme`** — suppress the first-run wizard inside the container. A valid login on the host is *not* enough on its own: Claude Code shows the theme picker (and other onboarding dialogs) whenever fields like `theme`, `firstStartTime`, or `tipsHistory` are absent from `~/.claude.json`. With `forwardHostOnboarding=true` (default), `postCreate.sh` copies those wizard-state fields from the host into the container, and `postStart.sh` idempotently nachzieht missing ones on every start (also fixes containers created by older Feature versions that did not write them). `theme` defaults to empty so the host's wizard choice is preserved; set it explicitly to override (useful for matching the IDE's color scheme regardless of what was picked on the host). As a final safety net, if `theme` would still be empty after all merges — host has no `.claude.json`, option not set — `postStart.sh` forces it to `"dark"` so the picker is guaranteed not to appear.
+**`forwardHostOnboarding` / `theme`** — suppress the first-run wizard inside the container. A valid login on the host is *not* enough on its own: Claude Code shows the theme picker (and other onboarding dialogs) whenever fields like `theme`, `firstStartTime`, or `tipsHistory` are absent from `~/.claude.json`. With `forwardHostOnboarding=true` (default), `postCreate.sh` copies those wizard-state fields from the host into the container, and `postStart.sh` idempotently adds missing ones on every start (also fixes containers created by older Feature versions that did not write them). `theme` defaults to empty so the host's wizard choice is preserved; set it explicitly to override (useful for matching the IDE's color scheme regardless of what was picked on the host). As a final safety net, if `theme` would still be empty after all merges — host has no `.claude.json`, option not set — `postStart.sh` forces it to `"dark"` so the picker is guaranteed not to appear.
 
 **`claudeMd` / `hostClaudeMerge`** — synthesize `~/.claude/CLAUDE.md` (user-level memory loaded by every `claude` session) inside the container from up to two sources, written in this order:
 

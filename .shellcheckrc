@@ -1,0 +1,5 @@
+# Paths in `source=` directives are relative to the repository root.
+source-path=SCRIPTDIR/../..
+external-sources=true
+# dev-container-features-test-lib only exists inside the test container.
+disable=SC1091
