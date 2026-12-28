@@ -13,7 +13,7 @@ if [[ ! -r "$CC_LIB" ]]; then
     printf '[claude-context-mode] ERROR: %s not found — claude-code dependency missing\n' "$CC_LIB" >&2
     exit 1
 fi
-# shellcheck disable=SC1090
+# shellcheck source=src/claude-code/_lib.sh
 . "$CC_LIB"
 
 # Our options override anything claude-code's config.env set (sourced inside
@@ -23,7 +23,7 @@ if [[ -f /usr/local/share/claude-context-mode/config.env ]]; then
     . /usr/local/share/claude-context-mode/config.env
 fi
 
-# shellcheck disable=SC1091
+# shellcheck source=src/claude-context-mode/_lib_ctxmode.sh
 . "$(dirname "$(readlink -f "$0")")/_lib_ctxmode.sh"
 
 command -v jq >/dev/null 2>&1 || fail "jq is required but not installed"

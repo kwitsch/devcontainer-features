@@ -60,7 +60,7 @@ esac
 
 if [ -f /lib/libc.musl-x86_64.so.1 ] \
    || [ -f /lib/libc.musl-aarch64.so.1 ] \
-   || ldd /bin/ls 2>&1 | grep -q musl; then
+   || grep -q musl <<< "$(ldd /bin/ls 2>&1)"; then
     platform="linux-${arch}-musl"
 else
     platform="linux-${arch}"

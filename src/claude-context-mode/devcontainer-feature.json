@@ -1,6 +1,6 @@
 {
     "id": "claude-context-mode",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "name": "Claude context-mode Plugin + Sandbox Runtimes",
     "description": "Installs the context-mode Claude Code plugin (marketplace + plugin) once Claude Code is logged in, and provisions all language runtimes its sandbox executor supports. Depends on the claude-code Feature (host-credentials bridge) and the official language Features; runs after them. Perl/R/Elixir/Bun are installed directly and can be toggled off; node/python/ruby/go/rust/php/dotnet come via dependsOn and are always present.",
     "options": {

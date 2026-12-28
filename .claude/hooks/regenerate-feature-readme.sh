@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # PostToolUse hook: after editing src/<feature>/devcontainer-feature.json
 # or src/<feature>/NOTES.md, regenerate the Feature READMEs via
-# `npx @devcontainers/cli` (same generator the release workflow uses via
-# devcontainers/action@v1). Silent skip if npx is unavailable.
+# `npx @devcontainers/cli` (same generator as the readme-sync.yaml workflow).
+# Silent skip if npx is unavailable.
 # If the generated src/<feature>/README.md actually changed, emits an
 # additionalContext message so Claude reviews the top-level README too.
 set -euo pipefail

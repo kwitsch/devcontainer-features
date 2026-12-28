@@ -7,12 +7,14 @@
 # host-home path (/home/<hostuser>/.claude/...) by default. The container
 # user is a different one, so this path must be rewritten to
 # ${TARGET_DIR}/<rel>, otherwise the status line points nowhere.
+#
+# shellcheck disable=SC2016,SC2088  # the tests pass literal ~ and $HOME
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="${HERE}/../../src/claude-code/_lib.sh"
 
-# shellcheck disable=SC1090
+# shellcheck source=src/claude-code/_lib.sh
 . "$LIB"
 
 PASS=0; FAIL=0

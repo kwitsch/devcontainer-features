@@ -37,6 +37,7 @@ detect_target_user() {
 #   TARGET_USER, TARGET_HOME, TARGET_DIR, TARGET_CREDS, TARGET_JSON, TARGET_SETTINGS
 # Resolution order: CLAUDE_TARGET_USER (override) -> auto-detection.
 # Calls fail on errors.
+# shellcheck disable=SC2034  # read by the sourcing scripts
 resolve_target_paths() {
     TARGET_USER="${CLAUDE_TARGET_USER:-}"
     if [[ -z "$TARGET_USER" ]]; then
@@ -99,7 +100,7 @@ install_for_target() {
         if [[ "$(id -u)" -eq 0 ]] && \
            [[ "$dir" == "${TARGET_DIR}" || "$dir" == "${TARGET_DIR}"/* ]]; then
             chmod 700 "$dir"
-            chown "${TARGET_USER}:${TARGET_USER}" "$dir"
+            chown "${TARGET_USER}:" "$dir"
         fi
     fi
 
@@ -107,9 +108,22 @@ install_for_target() {
     cp "$src" "$tmp"
     chmod "$mode" "$tmp"
     if [[ "$(id -u)" -eq 0 ]]; then
-        chown "${TARGET_USER}:${TARGET_USER}" "$tmp"
+        chown "${TARGET_USER}:" "$tmp"
     fi
     mv "$tmp" "$dst"      # atomic (same file system)
+}
+
+# --- Read a JSON file of the target user ----------------------------------
+# Falls back to {} if the file is missing or malformed. Prevents
+# `set -euo pipefail` from killing a script on a corrupted .claude.json
+# (manual edits, partial writes, etc.).
+read_json_or_empty() {
+    local f="$1"
+    if [[ -f "$f" ]] && jq -e . "$f" >/dev/null 2>&1; then
+        cat "$f"
+    else
+        printf '{}'
+    fi
 }
 
 # --- Resolve the workspace folder -----------------------------------------
@@ -129,7 +143,7 @@ resolve_workspace_folder() {
     local cand
     for cand in "${1:-}" "${PWD:-}"; do
         [[ -z "$cand" ]] && continue
-        [[ "$cand" == \$* || "$cand" == \${* ]] && continue
+        [[ "$cand" == \$* ]] && continue
         [[ "$cand" == /* ]] || continue
         [[ "$cand" == "/" ]] && continue
         [[ -d "$cand" ]] || continue
@@ -150,7 +164,7 @@ resolve_workspace_folder() {
             fi
             found="${entry%/}"
         done
-        [[ -n "$found" ]] && printf '%s' "$found"
+        printf '%s' "$found"
     fi
 }
 
@@ -191,11 +205,7 @@ apply_workspace_trust() {
     fi
 
     local current desired
-    if [[ -f "$TARGET_JSON" ]] && jq -e . "$TARGET_JSON" >/dev/null 2>&1; then
-        current="$(cat "$TARGET_JSON")"
-    else
-        current='{}'
-    fi
+    current="$(read_json_or_empty "$TARGET_JSON")"
     desired="$current"
 
     local p
@@ -289,7 +299,7 @@ apply_user_claude_md() {
     mkdir -p "$TARGET_DIR"
     chmod 700 "$TARGET_DIR"
     if [[ "$(id -u)" -eq 0 ]]; then
-        chown "${TARGET_USER}:${TARGET_USER}" "$TARGET_DIR"
+        chown "${TARGET_USER}:" "$TARGET_DIR"
     fi
 
     local tmp; tmp="$(mktemp)"
@@ -382,6 +392,19 @@ run_as_target_background() {
     echo "$pid"
 }
 
+# --- Detect a running remote-control daemon -------------------------------
+# True (0) if the PID from the given PID file belongs to a remote-control
+# process. The PID alone is not enough: the file survives a container restart,
+# after which PIDs are assigned again from the start, so the number usually
+# belongs to an unrelated process.
+remote_control_running() {
+    local pid_file="$1" pid=""
+    [[ -r "$pid_file" ]] || return 1
+    read -r pid < "$pid_file" || true
+    [[ "$pid" =~ ^[0-9]+$ && -r "/proc/${pid}/cmdline" ]] || return 1
+    [[ "$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null)" == *remote-control* ]]
+}
+
 # --- statusLine: link host scripts + localize the command ------------------
 # The host's statusLine command refers to its script via the host home — as
 # ~/.claude/<rel>, $HOME/.claude/<rel> OR as an absolute host-home path
@@ -408,6 +431,7 @@ run_as_target_background() {
 # inline snippets without a .claude reference stay unchanged.
 #
 # Precondition: resolve_target_paths was called (TARGET_DIR/TARGET_USER).
+# shellcheck disable=SC2034  # STATUSLINE_COMMAND_LOCALIZED is read by the caller
 localize_host_statusline_command() {
     local command_str="$1"
     STATUSLINE_COMMAND_LOCALIZED="$command_str"
@@ -418,6 +442,7 @@ localize_host_statusline_command() {
     local result="$command_str"
     # A word is a candidate only if it completely has the form
     # (~|$HOME|/abs)/.claude/<rel> — anchored with ^…$ over the word.
+    # shellcheck disable=SC2016  # the literal text $HOME is matched
     local re='^(~|\$HOME|/[^[:space:]]*)/\.claude/[^[:space:]]+$'
     local word rel src dst dstdir host_prefix
     local -a words=()
@@ -442,7 +467,7 @@ localize_host_statusline_command() {
         if [[ ! -d "$dstdir" ]]; then
             mkdir -p "$dstdir"
             if [[ "$(id -u)" -eq 0 ]]; then
-                chown "${TARGET_USER}:${TARGET_USER}" "$dstdir" 2>/dev/null || true
+                chown "${TARGET_USER}:" "$dstdir" 2>/dev/null || true
             fi
         fi
 

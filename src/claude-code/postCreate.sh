@@ -9,6 +9,7 @@
 set -euo pipefail
 
 SCRIPT_TAG="claude-setup"
+# shellcheck source=src/claude-code/_lib.sh
 . "$(dirname "$(readlink -f "$0")")/_lib.sh"
 
 HOST_DIR="${HOST_CLAUDE_MOUNT:-/host_claude}"
@@ -37,6 +38,11 @@ apply_user_claude_md
 if ! jq -e '.claudeAiOauth.accessToken and .claudeAiOauth.refreshToken' \
         "$HOST_CREDS" >/dev/null 2>&1; then
     warn "credentials file malformed or tokens missing — skipping"
+    exit 0
+fi
+
+if ! jq -e . "$HOST_JSON" >/dev/null 2>&1; then
+    warn "${HOST_JSON} is not valid JSON — skipping"
     exit 0
 fi
 
@@ -82,8 +88,14 @@ if [[ -n "${CLAUDE_THEME:-}" ]]; then
         jq --arg t "$CLAUDE_THEME" '.theme = $t')"
 fi
 
+# Merge into the existing file instead of replacing it: it already carries the
+# workspace trust from above, and on a persistent home volume everything the
+# user configured (projects, mcpServers, …). The fields from the host win.
+extracted_json="$(read_json_or_empty "$TARGET_JSON" | \
+    jq --slurpfile new <(printf '%s' "$extracted_json") '. + $new[0]')"
+
 # Fallback for firstStartTime, the field Claude Code uses as wizard trigger:
-# fill it with "now" if the host did not provide it.
+# fill it with "now" if neither the host nor the existing file has it.
 extracted_json="$(printf '%s' "$extracted_json" | jq '
     if .firstStartTime == null then .firstStartTime = (now * 1000 | floor) else . end
 ')"
@@ -94,7 +106,7 @@ extracted_json="$(printf '%s' "$extracted_json" | jq '
 mkdir -p "$TARGET_DIR"
 chmod 700 "$TARGET_DIR"
 if [[ "$(id -u)" -eq 0 ]]; then
-    chown "${TARGET_USER}:${TARGET_USER}" "$TARGET_DIR"
+    chown "${TARGET_USER}:" "$TARGET_DIR"
 fi
 
 # install_for_target writes to a mktemp file in the target directory and

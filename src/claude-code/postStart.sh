@@ -16,6 +16,7 @@
 set -euo pipefail
 
 SCRIPT_TAG="claude-refresh"
+# shellcheck source=src/claude-code/_lib.sh
 . "$(dirname "$(readlink -f "$0")")/_lib.sh"
 
 HOST_DIR="${HOST_CLAUDE_MOUNT:-/host_claude}"
@@ -27,18 +28,6 @@ HOST_SETTINGS="${HOST_DIR}/.claude/settings.json"
 command -v jq >/dev/null 2>&1 || { warn "jq not found — skipping"; exit 0; }
 
 resolve_target_paths
-
-# Read a target-side JSON file, falling back to {} if missing or malformed.
-# Prevents `set -euo pipefail` from killing the script on a corrupted
-# .claude.json (manual edits, partial writes, etc.).
-read_json_or_empty() {
-    local f="$1"
-    if [[ -f "$f" ]] && jq -e . "$f" >/dev/null 2>&1; then
-        cat "$f"
-    else
-        printf '{}'
-    fi
-}
 
 # Validate host credentials once; downstream steps gate on this flag rather
 # than aborting the whole script — workspace trust and defaultMode below
@@ -83,10 +72,11 @@ if [[ "$HOST_CREDS_OK" == "1" && -r "$HOST_JSON" ]] && \
     if [[ -n "$host_uid" && "$host_uid" != "$container_uid" ]]; then
         log "userID changed on host — merging account fields into .claude.json"
         current="$(read_json_or_empty "$TARGET_JSON")"
-        merged="$(jq -n \
-            --argjson cur "$current" \
+        # `+` replaces oauthAccount as a whole: a recursive merge would keep
+        # fields of the previous account that the new one does not have.
+        merged="$(printf '%s' "$current" | jq \
             --slurpfile host "$HOST_JSON" \
-            '$cur * {
+            '. + {
                 userID:                 $host[0].userID,
                 oauthAccount:           $host[0].oauthAccount,
                 hasCompletedOnboarding: true
@@ -288,7 +278,7 @@ if [[ "$START_RC_SERVER" == "true" ]]; then
         LOG_FILE="${TARGET_DIR}/remote-control.log"
 
         # Idempotency: detect a daemon that is already running
-        if [[ -r "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null; then
+        if remote_control_running "$PID_FILE"; then
             log "claude remote-control already running (pid $(cat "$PID_FILE")) — skipping spawn"
         else
             # Prefer the launcher created by `claude install`, else the cached binary
@@ -302,7 +292,7 @@ if [[ "$START_RC_SERVER" == "true" ]]; then
                         "$CLAUDE_BIN" remote-control --spawn worktree); then
                 echo "$pid" > "$PID_FILE"
                 if [[ "$(id -u)" -eq 0 ]]; then
-                    chown "${TARGET_USER}:${TARGET_USER}" \
+                    chown "${TARGET_USER}:" \
                         "$PID_FILE" "$LOG_FILE" 2>/dev/null || true
                 fi
                 log "remote-control daemon spawned (pid=${pid})"

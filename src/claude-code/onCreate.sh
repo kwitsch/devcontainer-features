@@ -23,6 +23,7 @@
 set -euo pipefail
 
 SCRIPT_TAG="claude-bootstrap"
+# shellcheck source=src/claude-code/_lib.sh
 . "$(dirname "$(readlink -f "$0")")/_lib.sh"
 
 CC_CACHE_BIN="/opt/claude-code/cache/claude"
