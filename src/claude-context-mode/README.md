@@ -48,7 +48,8 @@ This Feature `dependsOn`:
 - `ghcr.io/devcontainers/features/{node,python,ruby,go,rust,php,dotnet}` — the
   language runtimes the context-mode sandbox executes. `node` is pinned to
   `lts`; context-mode requires **Node.js ≥ 22.5** (a runtime check warns if the
-  resolved node is older).
+  resolved node is older). `php` is pinned to `8.5`: the php Feature always
+  builds Xdebug, and Xdebug 3.5 does not support PHP 8.6, so `latest` fails.
 
 Because `dependsOn` is static in the manifest, the runtimes it pulls in
 (node/python/ruby/go/rust/php/dotnet) are always installed and cannot be toggled
