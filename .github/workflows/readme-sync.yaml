@@ -10,20 +10,24 @@ concurrency:
   group: readme-sync-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# The push below uses the deploy key, not the token of the workflow.
+permissions:
+  contents: read
+
 jobs:
   readme-sync:
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout PR head branch via deploy key"
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.head_ref }}
           ssh-key: ${{ secrets.README_DEPLOY_KEY }}
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: "Regenerate feature READMEs"
         run: |
@@ -33,6 +37,8 @@ jobs:
             --namespace kwitsch/devcontainer-features
 
       - name: "Commit & verify README sync"
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -41,7 +47,7 @@ jobs:
             echo "::warning::Feature README out of sync — committing regenerated docs."
             git add src/*/README.md
             git commit -m "docs: regenerate feature README"
-            git push origin "HEAD:${{ github.head_ref }}"
+            git push origin "HEAD:${HEAD_REF}"
             echo "::error::README was out of sync; pushed regenerated docs. The re-triggered run will pass."
             exit 1
           fi
